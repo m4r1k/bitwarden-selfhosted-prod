@@ -101,7 +101,9 @@ services:
       CUSTOM_SSL_CERT: "/data/certs/origin.pem"
       CUSTOM_SSL_KEY: "/data/certs/origin.key"
 
-      # Matches Bitwarden's 500 MB attachment/Send limit with framing headroom.
+      # Matches Bitwarden's 500 MB attachment/Send limit with framing headroom
+      # (for LAN or higher plans). Note: Cloudflare Free and Pro enforce a
+      # 100 MB single-request upload limit at the edge (HTTP 413).
       MAX_CLIENT_SIZE: "512m"
 
       # Bitwarden advises proxies not to restrict HTTP verbs; keep the IANA

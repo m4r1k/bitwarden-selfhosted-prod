@@ -11,9 +11,10 @@
 #
 # Both files are decrypted in memory, compared against vault.db (read-only),
 # and spot-checked against live items (`bw get`, read-only). Files stay as
-# *.partial until every check passes. Retention keeps the newest BACKUP_KEEP
-# pairs; if GCS_BUCKET is set, the backup directory is mirrored to Google Cloud
-# Storage and verified file by file by MD5. See backup/README.md.
+# *.partial until every check passes. Local retention keeps the newest
+# BACKUP_KEEP pairs; if GCS_BUCKET is set, backup files are uploaded
+# append-only to Google Cloud Storage (never deleting older remote backups) and
+# verified by MD5. See backup/README.md.
 #
 # Security:
 #   - One prompt: the master password, verified by `bw login`, encrypts both
@@ -65,17 +66,22 @@ KEEP="${BACKUP_KEEP:-20}"
 SAMPLES="${BACKUP_SAMPLES:-8}"
 DEFAULT_EMAIL="${BW_BACKUP_EMAIL:-${BW_ADMIN_EMAIL:-}}"
 
-# Optional Google Cloud Storage mirror (leave GCS_BUCKET empty for local-only).
+# Optional Google Cloud Storage upload (leave GCS_BUCKET empty for local-only).
 GCS_BUCKET="${GCS_BUCKET:-}"
 GCS_PREFIX="${GCS_PREFIX:-bitwarden}"
 GCS_ACCOUNT="${GCS_ACCOUNT:-}"
 GCS_SA="${GCS_SA:-}"
 WORK=""
+ISOLATED=0
 
 cleanup() {
     unset BW_PASSWORD BW_EXPORT_PASSWORD BW_SESSION 2>/dev/null || true
-    bw logout --quiet >/dev/null 2>&1 || true
-    gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+    # Only touch bw/gpg state once isolated temp directories have been exported,
+    # so early preflight failures never disturb the user's own sessions.
+    if [[ "$ISOLATED" -eq 1 ]]; then
+        bw logout --quiet >/dev/null 2>&1 || true
+        gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+    fi
     if [[ -n "$WORK" ]]; then
         rm -rf "$WORK"
     fi
@@ -119,10 +125,11 @@ mkdir -p "$BACKUP_DIR"
 WORK=$(mktemp -d /dev/shm/bw-backup.XXXXXX)
 export BITWARDENCLI_APPDATA_DIR="$WORK/bw-appdata" GNUPGHOME="$WORK/gnupg"
 mkdir -m 700 "$BITWARDENCLI_APPDATA_DIR" "$GNUPGHOME"
+ISOLATED=1
 
 # --- Configure server ---
 
-bw config server "$BW_SERVER" --quiet 2>/dev/null || true
+bw config server "$BW_SERVER" --quiet || fail "Failed to configure Bitwarden server: $BW_SERVER"
 
 # --- Prompt for credentials ---
 
@@ -193,25 +200,27 @@ for stamp in "${STAMPS[@]:$KEEP}"; do
 done
 echo "Retention: kept $(( ${#STAMPS[@]} < KEEP ? ${#STAMPS[@]} : KEEP )) backups, removed $PRUNED older."
 
-# --- 5. Optional cloud copy: mirror to GCS and verify every file by MD5 ---
+# --- 5. Optional cloud copy: append-only upload to GCS, verify by MD5 ---
 
 if [[ -z "$GCS_BUCKET" ]]; then
-    echo "Cloud sync skipped (set GCS_BUCKET to enable Google Cloud Storage mirroring)."
+    echo "Cloud sync skipped (set GCS_BUCKET to enable Google Cloud Storage upload)."
     exit 0
 fi
 
-echo "Syncing to $GCS_URL..."
+echo "Syncing backup files to $GCS_URL (append-only)..."
 if [[ ${#STAMPS[@]} -eq 0 ]]; then
-    fail "No local backups found; refusing to mirror an empty folder."
+    fail "No local backups found; refusing to sync an empty folder."
 fi
-# Disable parallel composite uploads so objects >= 150 MiB keep an MD5 hash
-# in GCS metadata for cloud-check. rsync output is only printed on failure.
+# Upload only timestamped bw-export/bw-extras files, never delete remote objects
+# (so a replaced local disk cannot erase cloud history; manage remote retention
+# with a GCS Object Lifecycle rule). Disable parallel composite uploads so
+# objects >= 150 MiB keep an MD5 hash in GCS metadata for cloud-check.
 if SYNC_LOG=$(CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False \
         "${GCLOUD[@]}" --verbosity=error storage rsync "$BACKUP_DIR" "$GCS_URL" \
-        --delete-unmatched-destination-objects --exclude='.*\.partial$' 2>&1) \
+        --exclude='^(?!bw-(?:export|extras)-[0-9]{8}-[0-9]{6}\.(?:json|tar\.gpg)$).*' 2>&1) \
     || { echo "$SYNC_LOG" | tail -5; false; } \
     && python3 -I "$HELPER" cloud-check "$BACKUP_DIR" "$GCS_URL" "${GCLOUD[@]}"; then
-    echo "✅  Cloud copy in sync"
+    echo "✅  Cloud copy verified"
 else
     echo "❌  CLOUD SYNC FAILED: the local backup above is fine; re-run or check gcloud login"
     exit 2

@@ -11,8 +11,9 @@
                     (read-only), spot-check random items against the live vault
                     (`bw get`, read-only) and print a summary. Exit 0 = all pass.
   cloud-check <dir> <gs://bucket> <gcloud args...>
-                    compare every backup file in <dir> with the bucket by name,
-                    size and MD5 (files are already encrypted). Exit 0 = in sync.
+                    verify every backup file in <dir> exists in the bucket with
+                    matching size and MD5 (append-only: older remote backups
+                    are preserved). Exit 0 = all local backups verified.
 
 The password comes from BW_EXPORT_PASSWORD, the bw session from BW_SESSION.
 """
@@ -369,9 +370,11 @@ def verify_extras(rep, path, pw, db, found):
 # --- spot-check: live items (bw get) vs decrypted backup -----------------------
 
 SKIP = {"object", "attachments"}  # bw-get-only metadata, not part of an export
-# Content fields: missing on one side is a difference, not just a note.
+# Content fields: missing on one side (top-level or nested inside them) is a diff.
 CORE = {"type", "name", "notes", "folderId", "favorite", "reprompt", "fields",
         "login", "card", "identity", "secureNote", "sshKey"}
+# Known bw-get-only nested metadata keys absent from encrypted_json exports.
+NESTED_SKIP = {"passwordRevisionDate", "uriChecksum"}
 
 
 def is_empty(v):
@@ -391,7 +394,9 @@ def compare(a, b, path=""):
             p = f"{path}.{k}" if path else k
             if k not in a or k not in b:
                 if not is_empty(a.get(k) if k in a else b.get(k)):
-                    (diff if not path and k in CORE else only).append(p)
+                    root = path.split(".", 1)[0].split("[", 1)[0] if path else k
+                    is_core = root in CORE and (not path or k not in NESTED_SKIP)
+                    (diff if is_core else only).append(p)
                 continue
             n2, d2, o2 = compare(a[k], b[k], p)
             n, diff, only = n + n2, diff + d2, only + o2
@@ -497,11 +502,14 @@ def cmd_verify(export_path, extras_path, db_path, email, samples="8"):
 
 # --- cloud copy ----------------------------------------------------------------
 
+BACKUP_FILE_RE = re.compile(r"^bw-(?:export|extras)-\d{8}-\d{6}\.(?:json|tar\.gpg)$")
+
+
 def cmd_cloud_check(local_dir, bucket, *gcloud):
     local = {}
     for name in sorted(os.listdir(local_dir)):
         path = os.path.join(local_dir, name)
-        if not os.path.isfile(path) or name.endswith(".partial"):
+        if not os.path.isfile(path) or not BACKUP_FILE_RE.match(name):
             continue
         with open(path, "rb") as f:
             md5 = base64.b64encode(hashlib.md5(f.read()).digest()).decode()
@@ -521,11 +529,11 @@ def cmd_cloud_check(local_dir, bucket, *gcloud):
 
     missing = [n for n in local if n not in remote]
     differ = [n for n in local if n in remote and remote[n] != local[n]]
-    extra = [n for n in remote if n not in local]
-    backups = len({n.split("-", 2)[2].split(".")[0] for n in local if n.startswith("bw-")})
-    ok = not (missing or differ or extra)
-    detail = (f"{backups} backups, {len(local)} files identical (MD5) in {bucket}" if ok else
-              f"{len(missing)} missing, {len(differ)} different, {len(extra)} unexpected in {bucket}")
+    backups = len({n.split("-", 2)[2].split(".")[0] for n in local})
+    ok = not (missing or differ)
+    detail = (f"{backups} local backup(s) ({len(local)} files) verified by MD5 in {bucket} "
+              f"({len(remote)} remote object(s) total)" if ok else
+              f"{len(missing)} missing, {len(differ)} different in {bucket}")
     print(f"  {OK if ok else FAIL} {'Cloud copy':<26} {detail}")
     return 0 if ok else 1
 

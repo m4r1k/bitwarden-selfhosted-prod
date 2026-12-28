@@ -41,11 +41,13 @@ Before renaming `*.partial` files to their final names, the helper decrypts both
 
 After verification passes, retention keeps the newest `BACKUP_KEEP` (default 20) backup pairs.
 
-## Optional Google Cloud Storage mirror (Free Tier)
+## Optional Google Cloud Storage upload (Free Tier)
 
-Leave `GCS_BUCKET` empty in `.env` for local-only backups. Set `GCS_BUCKET=gs://your-backup-bucket` (a bare bucket name is also accepted) to mirror `BACKUP_DIR` to GCS and check every uploaded object by MD5.
+Leave `GCS_BUCKET` empty in `.env` for local-only backups. Set `GCS_BUCKET=gs://your-backup-bucket` (a bare bucket name is also accepted) to upload timestamped `bw-export-*.json` and `bw-extras-*.tar.gpg` files to GCS and verify every local backup file by MD5.
 
-A production vault backup is about 2 MB per pair, so 20 retained backups sit near 40 MB. In `us-central1` Standard (5 GB-months free), running this in production costs **$0.00/month**. Set a €1/$1 budget alert on the billing account as an early warning.
+Uploads are **append-only** (no remote deletions) and ignore any unrelated files in `BACKUP_DIR`. That way, replacing a failed local backup disk and taking one fresh backup cannot wipe older cloud history. Handle cloud retention independently with a GCS Object Lifecycle rule on the bucket (for example, delete objects older than 180 or 365 days).
+
+A production vault backup is about 2 MB per pair—even without lifecycle expiry, the 5 GB-months Free Tier in `us-central1` Standard holds around 2,500 backups, and running this in production costs **$0.00/month**. Set a €1/$1 budget alert on the billing account as an early warning.
 
 Recommended bucket settings:
 
@@ -54,6 +56,7 @@ Recommended bucket settings:
 | Region & class | `us-central1` Standard (Free Tier is US-only) |
 | Access controls | Public access prevention enforced, uniform bucket-level access |
 | Soft delete | 30 days (keeps deleted files recoverable even if the host is compromised) |
+| Lifecycle rule | Optional cloud-side retention (e.g., delete objects older than 180 or 365 days), independent of local `BACKUP_KEEP` |
 | Writer identity | Dedicated service account with `roles/storage.objectUser` on this bucket only, no project roles, no JSON key file. Grant your `gcloud` user `roles/iam.serviceAccountTokenCreator` on that SA and set `GCS_ACCOUNT` + `GCS_SA` in `.env` for runtime impersonation. Because the SA cannot change bucket settings, it cannot purge soft-deleted files. |
 | Sync target | `gs://<bucket>/<GCS_PREFIX>` (not the bucket root, because `gcloud storage rsync` on a bucket root needs `storage.buckets.get`, which `objectUser` deliberately lacks) |
 

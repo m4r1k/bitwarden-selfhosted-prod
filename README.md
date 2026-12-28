@@ -33,7 +33,7 @@ Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub 
 
 ### BunkerWeb and CrowdSec
 
-- Attachment and Send uploads send the client-encrypted filename (base64 with `=` and `|`) in the multipart header. OWASP CRS `920120` blocks that with `403` and clients drop the session. Rule `1000002` disables `920120` only on the `FILES` target for `POST` requests to Bitwarden's upload endpoints, leaving form field names inspected. `MAX_CLIENT_SIZE` is `512m`.
+- Attachment and Send uploads send the client-encrypted filename (base64 with `=` and `|`) in the multipart header. OWASP CRS `920120` blocks that with `403` and clients drop the session. Rule `1000002` disables `920120` only on the `FILES` target for `POST` requests to Bitwarden's upload endpoints, leaving form field names inspected. `MAX_CLIENT_SIZE` is `512m` for LAN or higher plans, though note that **Cloudflare Free caps single-request uploads at 100 MB** at the edge (including request overhead).
 - Icon requests under `/icons/` can include vault domains containing `.env`, `.idea`, or `.tools`, which trip CRS `930130`. Rule `1000001` excludes `930130` only below `/icons/`.
 - `LOG_FORMAT` omits query strings and referers so WebSocket and auth tokens never end up in access logs. `MODSECURITY_SEC_AUDIT_LOG_PARTS="FH"` keeps request headers and bodies out of ModSecurity audit logs. `USE_WHITELIST="no"` prevents trusted IPs from bypassing checks or writing whitelist log entries that echo WebSocket query parameters.
 - `ALLOWED_METHODS` covers the full IANA verb list (per Bitwarden's proxy guidance), `USE_LIMIT_REQ="no"` avoids throttling sync bursts, and `BAD_BEHAVIOR_STATUS_CODES="403 404 405 444"` bans scanners without punishing occasional `401` password typos.
@@ -42,7 +42,7 @@ Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub 
 
 ## ☁️ Cloudflare Free ingress
 
-1. **Static public IP with Full (Strict) TLS (tested in production).** Forward public TCP/UDP `443` on your router or firewall (such as Firewalla) to BunkerWeb's `BUNKERWEB_HTTPS_PORT`, restricted to [Cloudflare's published IP ranges](https://www.cloudflare.com/ips/). Set Cloudflare SSL/TLS to **Full (strict)**. `CUSTOM_CONF_HTTP_ORIGIN_LOCK` drops (`444`) any non-Cloudflare TCP peer at BunkerWeb as well.
+1. **Static public IP with Full (Strict) TLS (tested in production).** Forward public TCP/UDP `443` on your router or firewall (such as Firewalla) to BunkerWeb's `BUNKERWEB_HTTPS_PORT`, restricted to [Cloudflare's published IP ranges](https://www.cloudflare.com/ips/). Set Cloudflare SSL/TLS to **Full (strict)**. `CUSTOM_CONF_HTTP_ORIGIN_LOCK` drops (`444`) any TCP peer outside Cloudflare, loopback, and `LAN_SUBNET` at BunkerWeb as well.
 2. **Cloudflare Tunnel (untested alternative).** Behind CGNAT or a dynamic IP, you can run `cloudflared` on the same Docker network and point it to `https://bunkerweb:8443` with no open router ports. Because BunkerWeb will then see the `cloudflared` container IP as `$realip_remote_addr`, update `REAL_IP_FROM` (instead of `REAL_IP_FROM_URLS`) and `CUSTOM_CONF_HTTP_ORIGIN_LOCK` to trust the `cloudflared` subnet.
 
 ## 🌐 Optional DoH resolver for icons
@@ -101,7 +101,7 @@ The backup tooling in [`backup/`](backup/README.md) is intentionally minimal: on
 
 Each run asks for the master password once, exports a portable password-protected vault JSON (over a PTY so the password never appears in `ps`) plus an AES-256 `gpg` extras archive with all attachments (`vault.zip`) and `trash.json`, keeps plaintext in memory and `/dev/shm`, and verifies both files before renaming them from `*.partial`: full counts and IDs against read-only `vault.db`, plus 10 live `bw get` spot-checks (8 random items across every type, archived, and attachments, 1 trashed item, and 1 byte-for-byte SHA-256 attachment check).
 
-Local retention keeps the newest 20 backups. Offsite mirroring to Google Cloud Storage is opt-in (`GCS_BUCKET` in `.env`) and verifies every file by MD5. With ~2 MB per backup (20 kept) in `us-central1` Standard, running it in production costs **$0.00/month** on the GCS Free Tier. See [backup/README.md](backup/README.md) for setup and restore steps.
+Local retention keeps the newest 20 backups. Offsite upload to Google Cloud Storage is opt-in (`GCS_BUCKET` in `.env`), runs append-only (so a replaced local disk cannot erase remote history; manage cloud retention with a GCS Object Lifecycle rule), and verifies every uploaded backup file by MD5. With ~2 MB per backup in `us-central1` Standard, running it in production costs **$0.00/month** on the GCS Free Tier. See [backup/README.md](backup/README.md) for setup and restore steps.
 
 ## 📄 License
 
