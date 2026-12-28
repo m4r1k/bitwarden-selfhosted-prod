@@ -1,0 +1,12 @@
+# Controls whether CrowdSec behaviour scenarios enforce bans or only raise
+# alerts. AppSec virtual patching and the community blocklist are not scenarios
+# and enforce immediately.
+#
+# Recommended rollout: start with `simulation: true` for a week to review alerts,
+# then switch to `simulation: false`. Note that `exclusions` flips meaning with
+# the global flag: under `simulation: false`, it lists scenarios that stay
+# simulated. `http-bad-user-agent` is kept simulated because it flags crawlers
+# on shared/residential IPs rather than real attacks.
+simulation: false
+exclusions:
+  - crowdsecurity/http-bad-user-agent
