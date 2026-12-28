@@ -77,7 +77,7 @@ services:
       SECURITY_MODE: "${BUNKERWEB_SECURITY_MODE:-block}"
       SERVE_FILES: "no"
 
-      # End-to-end TLS: Cloudflare -> BunkerWeb -> Bitwarden (:8443), with SNI
+      # TLS on each hop: Cloudflare -> BunkerWeb -> Bitwarden (:8443), with SNI
       # and certificate chain verification against the Cloudflare Origin CA.
       USE_REVERSE_PROXY: "yes"
       REVERSE_PROXY_URL: "/"
@@ -117,8 +117,8 @@ services:
       USE_MODSECURITY_CRS_PLUGINS: "no"
       MODSECURITY_SEC_RULE_ENGINE: "${MODSECURITY_SEC_RULE_ENGINE:-On}"
       MODSECURITY_SEC_AUDIT_ENGINE: "RelevantOnly"
-      # Never persist request headers or bodies in audit logs; F/H retain
-      # response metadata and rule diagnostics only.
+      # Omit dedicated request header and body sections. F/H retain
+      # response metadata and potentially sensitive rule diagnostics.
       MODSECURITY_SEC_AUDIT_LOG_PARTS: "FH"
 
       # Icon requests can contain vault domain segments like .env, .idea, or

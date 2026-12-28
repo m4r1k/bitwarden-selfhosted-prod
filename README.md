@@ -1,107 +1,53 @@
-# 🔐 Self-Hosted Bitwarden Lite in Production
+# 🔐 How I ran Bitwarden Lite in production
 
-Bitwarden Lite (`ghcr.io/bitwarden/lite`) is a clean, open-source single-container server backed by SQLite. Bitwarden's own docs already cover running the container itself. This repo collects the production layer around it: BunkerWeb with CrowdSec behind Cloudflare Free, the config fixes needed for attachments and log privacy, and a manual backup script that verifies the vault end to end.
+In 2026 I moved my passwords from 1Password to the official Bitwarden server on a single Linux host. This is the [Docker Compose stack](docker-compose.yaml) I used, along with the tools I wrote to check my backups.
 
-![Architecture diagram](docs/architecture.svg)
+Attaching a file to a vault item sometimes logged me out. The upload never reached Bitwarden. ModSecurity had rejected the *encrypted filename*.
 
-## 🚀 Quick start
+If you already run Bitwarden, the [two ModSecurity exceptions](docs/security.md) and the [backup scripts](backup/README.md) are the parts you can reuse independently. The scripts expect Bitwarden Lite with SQLite.
 
-1. Copy `.env.example` to `.env` and fill in your domain, Bitwarden installation ID and key (from [bitwarden.com/host](https://bitwarden.com/host/)), admin email, and SMTP settings. For Gmail, use an App Password with port `587`, `ssl=false`, and `startTls=true`.
-2. Prepare host directories and issue a 15-year **RSA (2048)** Cloudflare Origin CA certificate for `BW_DOMAIN`:
-   - Create `${BUNKERWEB_DATA_DIR}` and `${BUNKERWEB_DATA_DIR}/certs` owned by `101:101` (`0770`), and `${BUNKERWEB_LOG_DIR}` owned by `root:101` (`2770`), since BunkerWeb runs as non-root `nginx` (`101:101`).
-   - Place the cert and key at `${BITWARDEN_DATA_DIR}/ssl/certificate.pem` and `private-key.pem` (for Bitwarden), and `${BUNKERWEB_DATA_DIR}/certs/origin.pem` and `origin.key` (`101:101`, key `0600`, cert `0640`).
-   - Place Cloudflare's Origin CA RSA root cert at `${BUNKERWEB_DATA_DIR}/certs/cloudflare-origin-ca-rsa.pem` (`101:101`, `0640`) so BunkerWeb verifies TLS to Bitwarden.
-3. On SELinux-enforcing hosts (RHEL, Rocky, Fedora), append `:Z` to the read-write bind mounts and `,Z` (`:ro,Z`) to the read-only mounts in `docker-compose.yaml`.
-4. Start in detection mode first: set `BUNKERWEB_SECURITY_MODE=detect` and `MODSECURITY_SEC_RULE_ENGINE=DetectionOnly` in `.env`, and in `crowdsec/simulation.yaml` set `simulation: true` while commenting out `exclusions:` (otherwise `exclusions` inverts and enforces `http-bad-user-agent`). Wait ~60 seconds for BunkerWeb and CrowdSec to finish starting, then add the allowlist:
+![Clients connect through Cloudflare and BunkerWeb to Bitwarden Lite. The backup script checks CLI exports against SQLite.](docs/architecture.svg)
 
-```bash
-docker compose up -d
-./crowdsec/allowlist.sh
-```
+## 🛡️ Running Bitwarden behind a WAF
 
-5. Registration is disabled by default (`globalSettings__disableUserRegistration=true`). On a brand-new server, invite your account from `/admin` (using `BW_ADMIN_EMAIL` and SMTP) or temporarily flip `disableUserRegistration` to `false` until your account is created. After ~24 hours of normal client use with no false positives, switch back to blocking (`block`, `On`, and `simulation: false` with `exclusions:` restored).
+I wanted to keep the OWASP Core Rule Set enabled. For attachments and Sends I could narrow the exception to one rule, the multipart filename and a handful of upload routes. Form field names still get inspected.
 
-Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub items as `nginx` and restart only CrowdSec when anything changes, without interrupting Nginx.
+Icons caused a different problem. A perfectly valid domain ending in `.tools` could trigger a rule meant to protect restricted files. I excluded that rule only under `/icons/`.
 
-## ⚙️ Production config notes
+Getting the right IP into Bitwarden's event log also took some work. I gave each container its own outbound network so Docker could only route traffic between them over the one subnet Bitwarden trusts for forwarded addresses. [Proxy, logging and CrowdSec settings](docs/security.md)
 
-### Bitwarden Lite
+## 🌐 What my ISP could learn from vault icons
 
-- `globalSettings__baseServiceUri__vault=https://${BW_DOMAIN}` is required behind a reverse proxy. Without it, attachments and Sends break.
-- `BW_ENABLE_EVENTS=true`, a pinned internal bridge (`bitwarden_backend`, `172.29.0.0/24`), and `globalSettings__knownNetworks=172.29.0.0/24` let Bitwarden unwind `X-Forwarded-For` so `Event.IpAddress` records the visitor rather than BunkerWeb, without Docker subnet drift across restarts.
-- Bitwarden publishes no host ports. BunkerWeb talks to it only over the internal network using verified TLS.
+I might go months without visiting some of the sites in my vault. With a cold cache, fetching their icons can trigger hundreds of DNS lookups in seconds, including for sites I haven't visited in years.
 
-### BunkerWeb and CrowdSec
+If those queries leave my network in plaintext, my ISP could group them by timing and make a pretty good guess at which services I have accounts with. That's why I originally added DNS over HTTPS. A fast local resolver still leaks that pattern if it forwards queries upstream in plaintext.
 
-- Attachment and Send uploads send the client-encrypted filename (base64 with `=` and `|`) in the multipart header. OWASP CRS `920120` blocks that with `403` and clients drop the session. Rule `1000002` disables `920120` only on the `FILES` target for `POST` requests to Bitwarden's upload endpoints, leaving form field names inspected. `MAX_CLIENT_SIZE` is `512m` for LAN or higher plans, though note that **Cloudflare Free caps single-request uploads at 100 MB** at the edge (including request overhead).
-- Icon requests under `/icons/` can include vault domains containing `.env`, `.idea`, or `.tools`, which trip CRS `930130`. Rule `1000001` excludes `930130` only below `/icons/`.
-- `LOG_FORMAT` omits query strings and referers so WebSocket and auth tokens never end up in access logs. `MODSECURITY_SEC_AUDIT_LOG_PARTS="FH"` keeps request headers and bodies out of ModSecurity audit logs. `USE_WHITELIST="no"` prevents trusted IPs from bypassing checks or writing whitelist log entries that echo WebSocket query parameters.
-- `ALLOWED_METHODS` covers the full IANA verb list (per Bitwarden's proxy guidance), `USE_LIMIT_REQ="no"` avoids throttling sync bursts, and `BAD_BEHAVIOR_STATUS_CODES="403 404 405 444"` bans scanners without punishing occasional `401` password typos.
-- CrowdSec runs inside the BunkerWeb all-in-one image (`CROWDSEC_MODE=stream`). AppSec virtual patching and the CAPI community blocklist enforce from day one; behaviour scenarios follow `crowdsec/simulation.yaml`, keeping `crowdsecurity/http-bad-user-agent` simulated so crawlers on shared residential IPs are not banned.
-- Run `./crowdsec/allowlist.sh` to add your trusted networks and Cloudflare edge ranges to CrowdSec's database under `/data/crowdsec`. Do not bind-mount a whitelist parser into `/etc/crowdsec/parsers/`: Docker creates the parent directory owned by `root` and breaks BunkerWeb's non-root hub install.
+The [DNS guide](docs/dns.md) covers the optional resolver, what the ISP can still see and when your gateway already does the job.
 
-## ☁️ Cloudflare Free ingress
+## 💾 How I check a backup
 
-1. **Static public IP with Full (Strict) TLS (tested in production).** Forward public TCP/UDP `443` on your router or firewall (such as Firewalla) to BunkerWeb's `BUNKERWEB_HTTPS_PORT`, restricted to [Cloudflare's published IP ranges](https://www.cloudflare.com/ips/). Set Cloudflare SSL/TLS to **Full (strict)**. `CUSTOM_CONF_HTTP_ORIGIN_LOCK` drops (`444`) any TCP peer outside Cloudflare, loopback, and `LAN_SUBNET` at BunkerWeb as well.
-2. **Cloudflare Tunnel (untested alternative).** Behind CGNAT or a dynamic IP, you can run `cloudflared` on the same Docker network and point it to `https://bunkerweb:8443` with no open router ports. Because BunkerWeb will then see the `cloudflared` container IP as `$realip_remote_addr`, update `REAL_IP_FROM` (instead of `REAL_IP_FROM_URLS`) and `CUSTOM_CONF_HTTP_ORIGIN_LOCK` to trust the `cloudflared` subnet.
+I run [`./backup/bw-backup.sh`](backup/README.md) by hand so I don't have to leave my master password on the host. The script asks for it once, writes two encrypted files and decrypts both before accepting them.
 
-## 🌐 Optional DoH resolver for icons
+| What gets checked | How |
+|---|---|
+| Personal vault and trash | Compare the exact item IDs with a read-only view of `vault.db` |
+| Folders and archived items | Compare counts with SQLite |
+| Attachments on live items | Check counts and sizes, accounting for encryption overhead |
+| Sampled content | Compare fields with `bw get` and check a sampled attachment by SHA-256 when available |
 
-Bitwarden's icon service resolves one domain per vault entry. A single sync burst can fire hundreds of DNS lookups.
+I keep 20 backup pairs locally. Optional uploads to Google Cloud Storage preserve older remote backups when local copies expire.
 
-If you run a fast, reliable local DNS server (for example, on a gateway like Firewalla), you do not need an extra DNS container. A dedicated DNS-over-HTTPS sidecar only helps if:
+Recovery covers one personal vault. You have to reattach files manually. Organization data, Sends, attachments on trashed items and server configuration are outside its scope. [Restore instructions and test procedure](backup/README.md#restore)
 
-- icon loading times out during sync bursts;
-- your ISP interferes with DNS resolution;
-- you want to keep vault-domain lookups off your ISP's resolver. Privacy laws vary widely (Italy and the EU restrict ISPs from inspecting DNS traffic, while other countries do not), so DoH is a reasonable precaution if local rules are weak.
+## 🚀 Deployment
 
-To enable it, add a `qdm12/dns` service and internal network to `docker-compose.yaml` (omitted from the default stack on purpose):
+Start with the [deployment guide](docs/deployment.md) for prerequisites, certificates, detection mode, client checks and upgrades.
 
-```yaml
-services:
-  bitwarden-dns:
-    image: ghcr.io/qdm12/dns:2.0.0-rc10
-    container_name: bitwarden-dns
-    networks:
-      bitwarden_egress:
-      bitwarden_dns:
-        ipv4_address: 172.31.0.254
-    environment:
-      - UPSTREAM_TYPE=DoH
-      - DOH_RESOLVERS=cloudflare,quad9
-      - CACHE_TYPE=lru
-      - CACHE_LRU_MAX_ENTRIES=20000
-      - DNSSEC_VALIDATION=on
-      - BLOCK_MALICIOUS=on
-      - BLOCK_SURVEILLANCE=off
-      - BLOCK_ADS=off
-    restart: unless-stopped
+I ran this behind Cloudflare Free with a static public IP. Cloudflare terminates TLS and can see HTTP requests, including icon paths. Its [100 MB request limit](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/) applies even though BunkerWeb accepts `512m`.
 
-  bitwarden:
-    dns:
-      - 172.31.0.254
-    networks:
-      # Merge with existing bitwarden_egress and bitwarden_backend entries.
-      - bitwarden_dns
-    depends_on:
-      - bitwarden-dns
+## 🔧 Maintenance
 
-networks:
-  bitwarden_dns:
-    driver: bridge
-    internal: true
-    ipam:
-      config:
-        - subnet: 172.31.0.0/24
-```
-
-## 💾 Verified manual backups
-
-The backup tooling in [`backup/`](backup/README.md) is intentionally minimal: one bash wrapper and one Python helper, run by hand. That choice is deliberate. Storing the master password on the host for an unattended cron job is a tradeoff I did not want, and building a heavier automated pipeline adds moving parts and race conditions to something that has to work when everything else is broken.
-
-Each run asks for the master password once, exports a portable password-protected vault JSON (over a PTY so the password never appears in `ps`) plus an AES-256 `gpg` extras archive with all attachments (`vault.zip`) and `trash.json`, keeps plaintext in memory and `/dev/shm`, and verifies both files before renaming them from `*.partial`: full counts and IDs against read-only `vault.db`, plus 10 live `bw get` spot-checks (8 random items across every type, archived, and attachments, 1 trashed item, and 1 byte-for-byte SHA-256 attachment check).
-
-Local retention keeps the newest 20 backups. Offsite upload to Google Cloud Storage is opt-in (`GCS_BUCKET` in `.env`), runs append-only (so a replaced local disk cannot erase remote history; manage cloud retention with a GCS Object Lifecycle rule), and verifies every uploaded backup file by MD5. With ~2 MB per backup in `us-central1` Standard, running it in production costs **$0.00/month** on the GCS Free Tier. See [backup/README.md](backup/README.md) for setup and restore steps.
+I've since moved back to 1Password, mostly because I prefer its clients. I'm sharing the configuration I used and the fixes that took me the longest to track down. Check upstream releases and security advisories before deploying the pinned images.
 
 ## 📄 License
 

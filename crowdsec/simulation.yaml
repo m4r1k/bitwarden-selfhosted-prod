@@ -2,7 +2,7 @@
 # alerts. AppSec virtual patching and the community blocklist are not scenarios
 # and enforce immediately.
 #
-# Recommended rollout: start with `simulation: true` for a week to review alerts,
+# Recommended rollout: start with `simulation: true` for at least a day to review alerts,
 # then switch to `simulation: false`. Note that `exclusions` flips meaning with
 # the global flag: under `simulation: false`, it lists scenarios that stay
 # simulated. `http-bad-user-agent` is kept simulated because it flags crawlers
