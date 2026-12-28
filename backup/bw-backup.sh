@@ -48,8 +48,11 @@ load_env_file() {
         if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then
             val="${BASH_REMATCH[1]}"
         fi
-        [[ -z "${!key+x}" ]] && printf -v "$key" '%s' "$val"
+        if [[ -z "${!key+x}" ]]; then
+            printf -v "$key" '%s' "$val"
+        fi
     done < "$file"
+    return 0
 }
 
 load_env_file "${BW_BACKUP_ENV_FILE:-$REPO_ROOT/.env}"
@@ -73,7 +76,9 @@ cleanup() {
     unset BW_PASSWORD BW_EXPORT_PASSWORD BW_SESSION 2>/dev/null || true
     bw logout --quiet >/dev/null 2>&1 || true
     gpgconf --kill gpg-agent >/dev/null 2>&1 || true
-    [[ -n "$WORK" ]] && rm -rf "$WORK"
+    if [[ -n "$WORK" ]]; then
+        rm -rf "$WORK"
+    fi
 }
 trap cleanup EXIT
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -82,7 +87,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 
 [[ -n "$BW_SERVER" ]] || fail "Set BW_SERVER or BW_DOMAIN (in .env or environment)."
 [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_KEEP must be a positive integer (got: $KEEP)."
-[[ "$SAMPLES" =~ ^[0-9]+$ ]] || fail "BACKUP_SAMPLES must be a non-negative integer (got: $SAMPLES)."
+[[ "$SAMPLES" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_SAMPLES must be a positive integer (got: $SAMPLES)."
 
 REQ_CMDS=(bw gpg python3)
 [[ -n "$GCS_BUCKET" ]] && REQ_CMDS+=(gcloud)
@@ -97,6 +102,8 @@ if [[ -n "$BACKUP_MOUNTPOINT" ]]; then
 fi
 
 if [[ -n "$GCS_BUCKET" ]]; then
+    # Accept either "gs://bucket" or a bare "bucket" name.
+    GCS_BUCKET="gs://${GCS_BUCKET#gs://}"
     # Sync into a prefix, not the bucket root: rsync to the root requires
     # storage.buckets.get, which a least-privilege objectUser SA lacks.
     GCS_URL="${GCS_BUCKET%/}/${GCS_PREFIX#/}"
@@ -178,7 +185,7 @@ fi
 # --- 4. Retention: keep the newest $KEEP backups (by timestamp) ---
 
 mapfile -t STAMPS < <(find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'bw-export-*.json' -o -name 'bw-extras-*.tar.gpg' \) \
-    -printf '%f\n' | sed -E 's/^bw-(export|extras)-([0-9]{8}-[0-9]{6})\..*/\2/' | sort -ru)
+    -printf '%f\n' | sed -En 's/^bw-(export|extras)-([0-9]{8}-[0-9]{6})\.(json|tar\.gpg)$/\2/p' | sort -ru)
 PRUNED=0
 for stamp in "${STAMPS[@]:$KEEP}"; do
     rm -f "$BACKUP_DIR/bw-export-$stamp.json" "$BACKUP_DIR/bw-extras-$stamp.tar.gpg"
@@ -197,8 +204,10 @@ echo "Syncing to $GCS_URL..."
 if [[ ${#STAMPS[@]} -eq 0 ]]; then
     fail "No local backups found; refusing to mirror an empty folder."
 fi
-# rsync output is only printed on failure.
-if SYNC_LOG=$("${GCLOUD[@]}" --verbosity=error storage rsync "$BACKUP_DIR" "$GCS_URL" \
+# Disable parallel composite uploads so objects >= 150 MiB keep an MD5 hash
+# in GCS metadata for cloud-check. rsync output is only printed on failure.
+if SYNC_LOG=$(CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=False \
+        "${GCLOUD[@]}" --verbosity=error storage rsync "$BACKUP_DIR" "$GCS_URL" \
         --delete-unmatched-destination-objects --exclude='.*\.partial$' 2>&1) \
     || { echo "$SYNC_LOG" | tail -5; false; } \
     && python3 -I "$HELPER" cloud-check "$BACKUP_DIR" "$GCS_URL" "${GCLOUD[@]}"; then

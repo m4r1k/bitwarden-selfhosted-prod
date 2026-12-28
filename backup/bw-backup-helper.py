@@ -227,7 +227,7 @@ def db_state(db_path, email):
             if att:
                 with_att.add(cid)
             att_sizes += [int(a["Size"]) for a in att.values()]
-            if archives and uid in {k.lower() for k in json.loads(archives)}:
+            if archives and uid in {k.lower() for k, v in json.loads(archives).items() if v}:
                 archived.add(cid)
         folders = con.execute("SELECT COUNT(*) FROM Folder WHERE lower(UserId) = ?", (uid,)).fetchone()[0]
         last_change = con.execute(
@@ -291,8 +291,8 @@ def verify_export(rep, path, pw, db, found):
     print(f"\n📦 Vault export   {path}  ({fmt_bytes(os.path.getsize(path))})")
     with open(path) as f:
         exp = json.load(f)
-    protected = exp.get("encrypted") is True and exp.get("passwordProtected") is True
-    rep.line(protected and "items" not in exp, "Password-protected",
+    protected = exp.get("encrypted") is True and exp.get("passwordProtected") is True and "items" not in exp
+    rep.line(protected, "Password-protected",
              "no plaintext in file" if protected else "NOT password-protected")
     if not protected:
         return

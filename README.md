@@ -7,16 +7,19 @@ Bitwarden Lite (`ghcr.io/bitwarden/lite`) is a clean, open-source single-contain
 ## Quick start
 
 1. Copy `.env.example` to `.env` and fill in your domain, Bitwarden installation ID and key (from [bitwarden.com/host](https://bitwarden.com/host/)), admin email, and SMTP settings. For Gmail, use an App Password with port `587`, `ssl=false`, and `startTls=true`.
-2. Issue a 15-year Cloudflare Origin CA certificate for `BW_DOMAIN` and place:
-   - The cert and key at `${BITWARDEN_DATA_DIR}/ssl/certificate.pem` and `private-key.pem` (for Bitwarden), and `${BUNKERWEB_DATA_DIR}/certs/origin.pem` and `origin.key` (owned by `101:101`, key mode `0600`, cert `0640`).
-   - Cloudflare's Origin CA RSA root cert at `${BUNKERWEB_DATA_DIR}/certs/cloudflare-origin-ca-rsa.pem` so BunkerWeb verifies TLS to Bitwarden.
-3. On SELinux-enforcing hosts (RHEL, Rocky, Fedora), append `:Z` to the local bind mounts in `docker-compose.yaml`.
-4. Start in detection mode first (`BUNKERWEB_SECURITY_MODE=detect`, `MODSECURITY_SEC_RULE_ENGINE=DetectionOnly`, and `simulation: true` in `crowdsec/simulation.yaml`), run your clients normally for about 24 hours, then switch to blocking:
+2. Prepare host directories and issue a 15-year **RSA (2048)** Cloudflare Origin CA certificate for `BW_DOMAIN`:
+   - Create `${BUNKERWEB_DATA_DIR}/certs` owned by `101:101` (`0770`) and `${BUNKERWEB_LOG_DIR}` owned by `root:101` (`2770`), since BunkerWeb runs as non-root `nginx` (`101:101`).
+   - Place the cert and key at `${BITWARDEN_DATA_DIR}/ssl/certificate.pem` and `private-key.pem` (for Bitwarden), and `${BUNKERWEB_DATA_DIR}/certs/origin.pem` and `origin.key` (`101:101`, key `0600`, cert `0640`).
+   - Place Cloudflare's Origin CA RSA root cert at `${BUNKERWEB_DATA_DIR}/certs/cloudflare-origin-ca-rsa.pem` (`101:101`, `0640`) so BunkerWeb verifies TLS to Bitwarden.
+3. On SELinux-enforcing hosts (RHEL, Rocky, Fedora), append `:Z` to the read-write bind mounts and `,Z` (`:ro,Z`) to the read-only mounts in `docker-compose.yaml`.
+4. Start in detection mode first: set `BUNKERWEB_SECURITY_MODE=detect` and `MODSECURITY_SEC_RULE_ENGINE=DetectionOnly` in `.env`, and in `crowdsec/simulation.yaml` set `simulation: true` while commenting out `exclusions:` (otherwise `exclusions` inverts and enforces `http-bad-user-agent`). Wait ~60 seconds for BunkerWeb and CrowdSec to finish starting, then add the allowlist:
 
 ```bash
 docker compose up -d
 ./crowdsec/allowlist.sh
 ```
+
+5. Registration is disabled by default (`globalSettings__disableUserRegistration=true`). On a brand-new server, invite your account from `/admin` (using `BW_ADMIN_EMAIL` and SMTP) or temporarily flip `disableUserRegistration` to `false` until your account is created. After ~24 hours of normal client use with no false positives, switch back to blocking (`block`, `On`, and `simulation: false` with `exclusions:` restored).
 
 Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub items as `nginx` and restart only CrowdSec when anything changes, without interrupting Nginx.
 
@@ -60,7 +63,7 @@ services:
     image: ghcr.io/qdm12/dns:2.0.0-rc10
     container_name: bitwarden-dns
     networks:
-      default:
+      bitwarden_egress:
       bitwarden_dns:
         ipv4_address: 172.31.0.254
     environment:
@@ -78,6 +81,7 @@ services:
     dns:
       - 172.31.0.254
     networks:
+      # Merge with existing bitwarden_egress and bitwarden_backend entries.
       - bitwarden_dns
     depends_on:
       - bitwarden-dns

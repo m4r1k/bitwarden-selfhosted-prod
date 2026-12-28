@@ -43,7 +43,7 @@ After verification passes, retention keeps the newest `BACKUP_KEEP` (default 20)
 
 ## Optional Google Cloud Storage mirror (Free Tier)
 
-Leave `GCS_BUCKET` empty in `.env` for local-only backups. Set `GCS_BUCKET` to mirror `BACKUP_DIR` to GCS and check every uploaded object by MD5.
+Leave `GCS_BUCKET` empty in `.env` for local-only backups. Set `GCS_BUCKET=gs://your-backup-bucket` (a bare bucket name is also accepted) to mirror `BACKUP_DIR` to GCS and check every uploaded object by MD5.
 
 A production vault backup is about 2 MB per pair, so 20 retained backups sit near 40 MB. In `us-central1` Standard (5 GB-months free), running this in production costs **$0.00/month**. Set a €1/$1 budget alert on the billing account as an early warning.
 
@@ -82,6 +82,6 @@ mkdir -m 700 /dev/shm/bw-restore && cd /dev/shm/bw-restore
 gpg -d /path/to/bw-extras-<ts>.tar.gpg | tar -x
 ```
 
-- Import `trash.json` the same way as step 1 (`Bitwarden (json)`). It includes only the folders used by trashed items.
+- Import `trash.json` the same way as step 1 (`Bitwarden (json)`). It includes only the folders used by trashed items (note: importing `trash.json` has not been tested in production yet).
 - `vault.zip` holds `attachments/<item>/<file>`. Bitwarden has no bulk attachment importer, so re-attach files by hand.
 - Delete the plaintext directory afterwards: `rm -rf /dev/shm/bw-restore`.

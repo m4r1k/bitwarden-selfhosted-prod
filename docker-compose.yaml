@@ -2,7 +2,8 @@ services:
   bitwarden:
     image: ghcr.io/bitwarden/lite:2026.11.3
     container_name: bitwarden
-    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to local bind mounts.
+    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to local bind
+    # mounts (and use :ro,Z on read-only mounts).
     volumes:
       - ${BITWARDEN_DATA_DIR:-/opt/bitwarden}:/etc/bitwarden
     environment:
@@ -35,7 +36,7 @@ services:
       - globalSettings__logRollBySizeLimit=10485760
       - adminSettings__deleteTrashDaysAgo=${BW_DELETE_TRASH_DAYS:-365}
     networks:
-      - default
+      - bitwarden_egress
       - bitwarden_backend
     restart: unless-stopped
 
@@ -189,7 +190,8 @@ services:
         if ($$bw_origin_allowed = 0) {
           return 444;
         }
-    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to local bind mounts.
+    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to rw bind
+    # mounts and ,Z (:ro,Z) to the read-only mounts below.
     # Never bind-mount into /etc/crowdsec/parsers/: Docker creates the parent
     # owned by root and breaks the non-root CrowdSec hub install.
     volumes:
@@ -204,11 +206,18 @@ services:
       - "0.0.0.0:${BUNKERWEB_HTTPS_PORT:-8443}:8443/udp"
       - "${BUNKERWEB_UI_BIND:-127.0.0.1}:${BUNKERWEB_UI_PORT:-7000}:7000/tcp"
     networks:
-      - default
+      - bunkerweb_egress
       - bitwarden_backend
     restart: unless-stopped
 
 networks:
+  # Separate egress bridges keep bitwarden_backend as the sole shared network
+  # between BunkerWeb and Bitwarden, so Docker DNS never routes proxy traffic
+  # outside 172.29.0.0/24 (required for globalSettings__knownNetworks).
+  bitwarden_egress:
+    driver: bridge
+  bunkerweb_egress:
+    driver: bridge
   bitwarden_backend:
     driver: bridge
     internal: true

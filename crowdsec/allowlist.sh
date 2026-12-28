@@ -31,8 +31,10 @@ read_env_var() {
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
       if (name != k) next
       val = substr($0, pos + 1)
-      if ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") ||
-          (substr(val, 1, 1) == "\x27" && substr(val, length(val), 1) == "\x27")) {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
+      if (length(val) >= 2 &&
+          ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") ||
+           (substr(val, 1, 1) == "\047" && substr(val, length(val), 1) == "\047"))) {
         val = substr(val, 2, length(val) - 2)
       }
       print val
@@ -55,9 +57,12 @@ docker exec "$CONTAINER" cscli allowlists inspect "$LIST" >/dev/null 2>&1 ||
   docker exec "$CONTAINER" cscli allowlists create "$LIST" -d "Trusted networks and Cloudflare edge"
 
 # Add user-configured trusted IPs/CIDRs (env var and/or positional arguments).
-if [ -n "$TRUSTED_IPS" ] || [ "$#" -gt 0 ]; then
-  # shellcheck disable=SC2086
-  docker exec "$CONTAINER" cscli allowlists add "$LIST" -d "trusted LAN, VPN, or admin IPs" $TRUSTED_IPS "$@"
+set -f
+# shellcheck disable=SC2086
+set -- $TRUSTED_IPS "$@"
+set +f
+if [ "$#" -gt 0 ]; then
+  docker exec "$CONTAINER" cscli allowlists add "$LIST" -d "trusted LAN, VPN, or admin IPs" "$@"
 fi
 
 # Cloudflare published IPv4 and IPv6 edge ranges (https://www.cloudflare.com/ips/).

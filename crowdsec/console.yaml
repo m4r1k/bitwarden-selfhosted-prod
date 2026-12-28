@@ -1,6 +1,6 @@
 # CrowdSec Console sharing options. Enrollment credentials persist under
 # /data/crowdsec, while this file lives in /etc/crowdsec and resets on container
-# recreate—hence the bind mount. console_management stays off so the console
+# recreate, hence the bind mount. console_management stays off so the console
 # can observe decisions without modifying them remotely.
 share_manual_decisions: true
 share_tainted: true
