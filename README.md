@@ -1,14 +1,14 @@
-# Self-Hosted Bitwarden Lite in Production
+# 🔐 Self-Hosted Bitwarden Lite in Production
 
 Bitwarden Lite (`ghcr.io/bitwarden/lite`) is a clean, open-source single-container server backed by SQLite. Bitwarden's own docs already cover running the container itself. This repo collects the production layer around it: BunkerWeb with CrowdSec behind Cloudflare Free, the config fixes needed for attachments and log privacy, and a manual backup script that verifies the vault end to end.
 
 ![Architecture diagram](docs/architecture.svg)
 
-## Quick start
+## 🚀 Quick start
 
 1. Copy `.env.example` to `.env` and fill in your domain, Bitwarden installation ID and key (from [bitwarden.com/host](https://bitwarden.com/host/)), admin email, and SMTP settings. For Gmail, use an App Password with port `587`, `ssl=false`, and `startTls=true`.
 2. Prepare host directories and issue a 15-year **RSA (2048)** Cloudflare Origin CA certificate for `BW_DOMAIN`:
-   - Create `${BUNKERWEB_DATA_DIR}/certs` owned by `101:101` (`0770`) and `${BUNKERWEB_LOG_DIR}` owned by `root:101` (`2770`), since BunkerWeb runs as non-root `nginx` (`101:101`).
+   - Create `${BUNKERWEB_DATA_DIR}` and `${BUNKERWEB_DATA_DIR}/certs` owned by `101:101` (`0770`), and `${BUNKERWEB_LOG_DIR}` owned by `root:101` (`2770`), since BunkerWeb runs as non-root `nginx` (`101:101`).
    - Place the cert and key at `${BITWARDEN_DATA_DIR}/ssl/certificate.pem` and `private-key.pem` (for Bitwarden), and `${BUNKERWEB_DATA_DIR}/certs/origin.pem` and `origin.key` (`101:101`, key `0600`, cert `0640`).
    - Place Cloudflare's Origin CA RSA root cert at `${BUNKERWEB_DATA_DIR}/certs/cloudflare-origin-ca-rsa.pem` (`101:101`, `0640`) so BunkerWeb verifies TLS to Bitwarden.
 3. On SELinux-enforcing hosts (RHEL, Rocky, Fedora), append `:Z` to the read-write bind mounts and `,Z` (`:ro,Z`) to the read-only mounts in `docker-compose.yaml`.
@@ -23,7 +23,7 @@ docker compose up -d
 
 Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub items as `nginx` and restart only CrowdSec when anything changes, without interrupting Nginx.
 
-## Production config notes
+## ⚙️ Production config notes
 
 ### Bitwarden Lite
 
@@ -40,12 +40,12 @@ Schedule `./crowdsec/hub-update.sh` via cron or systemd to refresh CrowdSec hub 
 - CrowdSec runs inside the BunkerWeb all-in-one image (`CROWDSEC_MODE=stream`). AppSec virtual patching and the CAPI community blocklist enforce from day one; behaviour scenarios follow `crowdsec/simulation.yaml`, keeping `crowdsecurity/http-bad-user-agent` simulated so crawlers on shared residential IPs are not banned.
 - Run `./crowdsec/allowlist.sh` to add your trusted networks and Cloudflare edge ranges to CrowdSec's database under `/data/crowdsec`. Do not bind-mount a whitelist parser into `/etc/crowdsec/parsers/`: Docker creates the parent directory owned by `root` and breaks BunkerWeb's non-root hub install.
 
-## Cloudflare Free ingress
+## ☁️ Cloudflare Free ingress
 
 1. **Static public IP with Full (Strict) TLS (tested in production).** Forward public TCP/UDP `443` on your router or firewall (such as Firewalla) to BunkerWeb's `BUNKERWEB_HTTPS_PORT`, restricted to [Cloudflare's published IP ranges](https://www.cloudflare.com/ips/). Set Cloudflare SSL/TLS to **Full (strict)**. `CUSTOM_CONF_HTTP_ORIGIN_LOCK` drops (`444`) any non-Cloudflare TCP peer at BunkerWeb as well.
 2. **Cloudflare Tunnel (untested alternative).** Behind CGNAT or a dynamic IP, you can run `cloudflared` on the same Docker network and point it to `https://bunkerweb:8443` with no open router ports. Because BunkerWeb will then see the `cloudflared` container IP as `$realip_remote_addr`, update `REAL_IP_FROM` (instead of `REAL_IP_FROM_URLS`) and `CUSTOM_CONF_HTTP_ORIGIN_LOCK` to trust the `cloudflared` subnet.
 
-## Optional DoH resolver for icons
+## 🌐 Optional DoH resolver for icons
 
 Bitwarden's icon service resolves one domain per vault entry. A single sync burst can fire hundreds of DNS lookups.
 
@@ -95,7 +95,7 @@ networks:
         - subnet: 172.31.0.0/24
 ```
 
-## Verified manual backups
+## 💾 Verified manual backups
 
 The backup tooling in [`backup/`](backup/README.md) is intentionally minimal: one bash wrapper and one Python helper, run by hand. That choice is deliberate. Storing the master password on the host for an unattended cron job is a tradeoff I did not want, and building a heavier automated pipeline adds moving parts and race conditions to something that has to work when everything else is broken.
 
@@ -103,6 +103,6 @@ Each run asks for the master password once, exports a portable password-protecte
 
 Local retention keeps the newest 20 backups. Offsite mirroring to Google Cloud Storage is opt-in (`GCS_BUCKET` in `.env`) and verifies every file by MD5. With ~2 MB per backup (20 kept) in `us-central1` Standard, running it in production costs **$0.00/month** on the GCS Free Tier. See [backup/README.md](backup/README.md) for setup and restore steps.
 
-## License
+## 📄 License
 
 [MIT](LICENSE)
