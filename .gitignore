@@ -1,0 +1,20 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Persistent runtime data, certificates, and logs
+data/
+certs/
+logs/
+
+# Backup outputs and partial files
+*.partial
+bw-export-*.json
+bw-extras-*.tar.gpg
+
+# Python / editor / OS
+__pycache__/
+*.pyc
+.DS_Store
+*.swp
