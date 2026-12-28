@@ -1,0 +1,217 @@
+services:
+  bitwarden:
+    image: ghcr.io/bitwarden/lite:2026.11.3
+    container_name: bitwarden
+    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to local bind mounts.
+    volumes:
+      - ${BITWARDEN_DATA_DIR:-/opt/bitwarden}:/etc/bitwarden
+    environment:
+      - BW_DOMAIN=${BW_DOMAIN}
+      - BW_DB_PROVIDER=sqlite
+      - BW_INSTALLATION_ID=${BW_INSTALLATION_ID}
+      - BW_INSTALLATION_KEY=${BW_INSTALLATION_KEY}
+      - BW_ENABLE_SSL=true
+      - BW_ENABLE_EVENTS=true
+      - BW_PORT_HTTPS=8443
+      - BW_SSL_CERT=ssl/certificate.pem
+      - BW_SSL_KEY=ssl/private-key.pem
+      - globalSettings__disableUserRegistration=true
+      - adminSettings__admins=${BW_ADMIN_EMAIL}
+      # Required so attachment and Send URLs resolve through the public HTTPS
+      # origin instead of breaking behind the reverse proxy.
+      - globalSettings__baseServiceUri__vault=https://${BW_DOMAIN}
+      # Unwind X-Forwarded-For back to the real client IP so Event.IpAddress
+      # records the visitor rather than BunkerWeb. bitwarden_backend uses a
+      # pinned subnet so this trust boundary cannot drift across restarts.
+      - globalSettings__knownNetworks=172.29.0.0/24
+      - globalSettings__mail__replyToEmail=${BW_SMTP_REPLY_TO}
+      - globalSettings__mail__smtp__host=${BW_SMTP_HOST:-smtp.gmail.com}
+      - globalSettings__mail__smtp__port=${BW_SMTP_PORT:-587}
+      - globalSettings__mail__smtp__ssl=${BW_SMTP_SSL:-false}
+      - globalSettings__mail__smtp__startTls=${BW_SMTP_STARTTLS:-true}
+      - globalSettings__mail__smtp__username=${BW_SMTP_USERNAME}
+      - globalSettings__mail__smtp__password=${BW_SMTP_PASSWORD}
+      - globalSettings__enableCloudCommunication=true
+      - globalSettings__logRollBySizeLimit=10485760
+      - adminSettings__deleteTrashDaysAgo=${BW_DELETE_TRASH_DAYS:-365}
+    networks:
+      - default
+      - bitwarden_backend
+    restart: unless-stopped
+
+  bunkerweb:
+    image: bunkerity/bunkerweb-all-in-one:1.6.20
+    container_name: bunkerweb
+    depends_on:
+      - bitwarden
+    # Single-site config dedicated to Bitwarden. If you share BunkerWeb across
+    # multiple sites, set MULTISITE="yes" and prefix the site-specific keys with
+    # "<domain>_".
+    environment:
+      TZ: "${TZ:-UTC}"
+      SERVICE_UI: "yes"
+      SERVICE_API: "no"
+      AUTOCONF_MODE: "no"
+      MULTISITE: "no"
+      SERVER_NAME: "${BW_DOMAIN}"
+      DISABLE_DEFAULT_SERVER: "yes"
+
+      # Bundled CrowdSec engine (state in /data/crowdsec): AppSec virtual
+      # patching, CAPI community blocklist + signal sharing, and behaviour
+      # scenarios on BunkerWeb logs. Stream mode keeps decisions in memory.
+      USE_CROWDSEC: "yes"
+      CROWDSEC_MODE: "stream"
+
+      # Restore visitor IPs from Cloudflare.
+      USE_REAL_IP: "yes"
+      REAL_IP_HEADER: "CF-Connecting-IP"
+      REAL_IP_FROM_URLS: "https://www.cloudflare.com/ips-v4/ https://www.cloudflare.com/ips-v6/"
+
+      # Never write query strings or referers to access logs: authentication
+      # and WebSocket endpoints can carry short-lived tokens in URL parameters.
+      LOG_FORMAT: '$$host $$remote_addr - $$request_id $$remote_user [$$time_local] "$$request_method $$uri $$server_protocol" $$status $$body_bytes_sent "-" "$$http_user_agent"'
+
+      # Start with "detect" (and MODSECURITY_SEC_RULE_ENGINE="DetectionOnly")
+      # for 24 hours on a new setup, then promote to "block".
+      SECURITY_MODE: "${BUNKERWEB_SECURITY_MODE:-block}"
+      SERVE_FILES: "no"
+
+      # End-to-end TLS: Cloudflare -> BunkerWeb -> Bitwarden (:8443), with SNI
+      # and certificate chain verification against the Cloudflare Origin CA.
+      USE_REVERSE_PROXY: "yes"
+      REVERSE_PROXY_URL: "/"
+      REVERSE_PROXY_HOST: "https://bitwarden:8443"
+      REVERSE_PROXY_CUSTOM_HOST: "$$http_host"
+      REVERSE_PROXY_HTTP_VERSION: "1.1"
+      REVERSE_PROXY_WS: "yes"
+      REVERSE_PROXY_INTERCEPT_ERRORS: "no"
+      REVERSE_PROXY_READ_TIMEOUT: "300s"
+      REVERSE_PROXY_SEND_TIMEOUT: "300s"
+      REVERSE_PROXY_SSL_SNI: "yes"
+      REVERSE_PROXY_SSL_SNI_NAME: "${BW_DOMAIN}"
+      REVERSE_PROXY_SSL_VERIFY: "yes"
+      REVERSE_PROXY_SSL_TRUSTED_CERTIFICATE_PRIORITY: "file"
+      REVERSE_PROXY_SSL_TRUSTED_CERTIFICATE: "/data/certs/cloudflare-origin-ca-rsa.pem"
+      REVERSE_PROXY_SSL_VERIFY_DEPTH: "1"
+
+      # Cloudflare Origin CA certificate served to Cloudflare (Full Strict).
+      USE_CUSTOM_SSL: "yes"
+      CUSTOM_SSL_CERT_PRIORITY: "file"
+      CUSTOM_SSL_CERT: "/data/certs/origin.pem"
+      CUSTOM_SSL_KEY: "/data/certs/origin.key"
+
+      # Matches Bitwarden's 500 MB attachment/Send limit with framing headroom.
+      MAX_CLIENT_SIZE: "512m"
+
+      # Bitwarden advises proxies not to restrict HTTP verbs; keep the IANA
+      # method list allowed and let Bitwarden enforce endpoint methods.
+      ALLOWED_METHODS: "ACL|BASELINE-CONTROL|BIND|CHECKIN|CHECKOUT|CONNECT|COPY|DELETE|GET|HEAD|LABEL|LINK|LOCK|MERGE|MKACTIVITY|MKCALENDAR|MKCOL|MKREDIRECTREF|MKWORKSPACE|MOVE|OPTIONS|ORDERPATCH|PATCH|POST|PRI|PROPFIND|PROPPATCH|PUT|QUERY|REBIND|REPORT|SEARCH|TRACE|UNBIND|UNCHECKOUT|UNLINK|UNLOCK|UPDATE|UPDATEREDIRECTREF|VERSION-CONTROL"
+
+      # ModSecurity + OWASP CRS 4 with targeted Bitwarden exclusions.
+      USE_MODSECURITY: "yes"
+      USE_MODSECURITY_CRS: "yes"
+      MODSECURITY_CRS_VERSION: "4"
+      USE_MODSECURITY_CRS_PLUGINS: "no"
+      MODSECURITY_SEC_RULE_ENGINE: "${MODSECURITY_SEC_RULE_ENGINE:-On}"
+      MODSECURITY_SEC_AUDIT_ENGINE: "RelevantOnly"
+      # Never persist request headers or bodies in audit logs; F/H retain
+      # response metadata and rule diagnostics only.
+      MODSECURITY_SEC_AUDIT_LOG_PARTS: "FH"
+
+      # Icon requests can contain vault domain segments like .env, .idea, or
+      # .tools, which trip CRS 930130. Suppress only that rule under /icons/.
+      CUSTOM_CONF_MODSEC_CRS_ICON_RESTRICTED_FILE_EXCLUSION: |
+        SecRule REQUEST_FILENAME "@beginsWith /icons/" "id:1000001,phase:1,pass,nolog,t:none,ctl:ruleRemoveById=930130"
+
+      # Attachment and Send uploads put the client-encrypted filename (base64
+      # with '=' padding and '|' separators) in the multipart filename header,
+      # which trips CRS 920120 and returns 403. Drop only the FILES target on
+      # those POST upload paths; form field names stay inspected.
+      CUSTOM_CONF_MODSEC_CRS_ENCRYPTED_FILENAME_EXCLUSION: |
+        SecRule REQUEST_METHOD "@streq POST" "id:1000002,phase:1,pass,nolog,t:none,chain"
+          SecRule REQUEST_FILENAME "@rx ^/api/(?:ciphers/[0-9a-fA-F-]+/attachment(?:-admin|/[0-9a-zA-Z]+(?:/share)?)?|sends/(?:file|[0-9a-fA-F-]+/file/[0-9a-zA-Z]+))$$" "t:none,ctl:ruleRemoveTargetById=920120;FILES"
+
+      # Keep IP reputation blocking without DNSBL mail-list false positives.
+      USE_BLACKLIST: "yes"
+      BLACKLIST_COMMUNITY_LISTS: "ip:danmeuk-tor-exit"
+      USE_DNSBL: "no"
+
+      # Keep whitelist off so admin/LAN traffic still passes checks and never
+      # emits whitelist notices containing WebSocket auth query parameters.
+      USE_WHITELIST: "no"
+
+      # Vault syncs and icon fetches burst heavily; do not rate-limit requests.
+      USE_LIMIT_REQ: "no"
+
+      # Ban scanners generating bursts of 403/404/405/444 without punishing
+      # occasional 401 authentication mistakes.
+      USE_BAD_BEHAVIOR: "yes"
+      BAD_BEHAVIOR_STATUS_CODES: "403 404 405 444"
+      BAD_BEHAVIOR_THRESHOLD: "30"
+      BAD_BEHAVIOR_COUNT_TIME: "60"
+      BAD_BEHAVIOR_BAN_TIME: "1800"
+
+      # Origin lock: drop (444) any TCP peer that is not Cloudflare, loopback,
+      # or the local LAN. $realip_remote_addr is checked before CF-Connecting-IP
+      # is applied. Keep these CIDRs in sync with https://www.cloudflare.com/ips/
+      # (if using Cloudflare Tunnel instead of a static IP, replace this with
+      # the cloudflared container's internal network).
+      CUSTOM_CONF_HTTP_ORIGIN_LOCK: |
+        geo $$realip_remote_addr $$bw_origin_allowed {
+          default 0;
+          127.0.0.0/8 1;
+          ::1/128 1;
+          ${LAN_SUBNET:-192.168.1.0/24} 1;
+          173.245.48.0/20 1;
+          103.21.244.0/22 1;
+          103.22.200.0/22 1;
+          103.31.4.0/22 1;
+          141.101.64.0/18 1;
+          108.162.192.0/18 1;
+          190.93.240.0/20 1;
+          188.114.96.0/20 1;
+          197.234.240.0/22 1;
+          198.41.128.0/17 1;
+          162.158.0.0/15 1;
+          104.16.0.0/13 1;
+          104.24.0.0/14 1;
+          172.64.0.0/13 1;
+          131.0.72.0/22 1;
+          2400:cb00::/32 1;
+          2606:4700::/32 1;
+          2803:f800::/32 1;
+          2405:b500::/32 1;
+          2405:8100::/32 1;
+          2a06:98c0::/29 1;
+          2c0f:f248::/32 1;
+        }
+      CUSTOM_CONF_SERVER_HTTP_ORIGIN_LOCK: |
+        if ($$bw_origin_allowed = 0) {
+          return 444;
+        }
+    # On SELinux-enforcing hosts (RHEL/Rocky/Fedora), append :Z to local bind mounts.
+    # Never bind-mount into /etc/crowdsec/parsers/: Docker creates the parent
+    # owned by root and breaks the non-root CrowdSec hub install.
+    volumes:
+      - ${BUNKERWEB_DATA_DIR:-/opt/bunkerweb}:/data
+      - ${BUNKERWEB_LOG_DIR:-/var/log/bunkerweb}:/var/log/bunkerweb
+      - ./bunkerweb/logrotate.conf:/etc/logrotate.d/bunkerweb:ro
+      - ./crowdsec/simulation.yaml:/etc/crowdsec/simulation.yaml:ro
+      - ./crowdsec/console.yaml:/etc/crowdsec/console.yaml:ro
+    ports:
+      - "0.0.0.0:${BUNKERWEB_HTTP_PORT:-8080}:8080/tcp"
+      - "0.0.0.0:${BUNKERWEB_HTTPS_PORT:-8443}:8443/tcp"
+      - "0.0.0.0:${BUNKERWEB_HTTPS_PORT:-8443}:8443/udp"
+      - "${BUNKERWEB_UI_BIND:-127.0.0.1}:${BUNKERWEB_UI_PORT:-7000}:7000/tcp"
+    networks:
+      - default
+      - bitwarden_backend
+    restart: unless-stopped
+
+networks:
+  bitwarden_backend:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
