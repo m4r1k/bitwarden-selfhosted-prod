@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 600" width="1160" height="600" role="img" aria-labelledby="title desc">
+  <title id="title">Self-Hosted Bitwarden Lite Production Architecture</title>
+  <desc id="desc">High-level architecture showing Bitwarden clients connecting through Cloudflare Free Tier (static public IP with Full Strict TLS or optional Cloudflare Tunnel) into BunkerWeb with ModSecurity CRS 4 and bundled CrowdSec, proxying over internal TLS to Bitwarden Lite, alongside a manual in-memory verified backup pipeline with optional Google Cloud Storage mirroring.</desc>
+
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .title { font-size: 18px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .zone-label { font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; }
+      .box-title { font-size: 13.5px; font-weight: 700; }
+      .box-sub { font-size: 11px; fill: #475569; }
+      .item { font-size: 11.5px; fill: #1e293b; }
+      .sub-item { font-size: 10.5px; fill: #475569; }
+      .edge-label { font-size: 10.5px; font-weight: 600; fill: #334155; }
+      .edge-sub { font-size: 10px; fill: #64748b; }
+      .badge { font-size: 10px; font-weight: 600; }
+    </style>
+
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7e22ce"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card background (readable in both light and dark themes) -->
+  <rect x="2" y="2" width="1156" height="596" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="28" y="34" class="font title">Self-Hosted Bitwarden Lite — Production Architecture</text>
+  <text x="28" y="54" class="font subtitle">Cloudflare Free Tier → BunkerWeb (ModSecurity CRS 4 + Bundled CrowdSec) → Bitwarden Lite + In-Memory Verified Backups</text>
+
+  <!-- Column 1: Clients -->
+  <rect x="24" y="138" width="142" height="148" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="95" y="164" text-anchor="middle" class="font box-title" fill="#0f172a">Bitwarden Clients</text>
+  <line x1="40" y1="176" x2="150" y2="176" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="42" y="198" class="font item">• Web Vault</text>
+  <text x="42" y="218" class="font item">• Mobile Apps</text>
+  <text x="42" y="238" class="font item">• Browser Ext.</text>
+  <text x="42" y="258" class="font item">• Desktop &amp; CLI</text>
+
+  <!-- Arrow: Clients -> Cloudflare -->
+  <line x1="166" y1="212" x2="208" y2="212" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="187" y="203" text-anchor="middle" class="font edge-label">HTTPS</text>
+
+  <!-- Column 2: Cloudflare Free Tier -->
+  <rect x="210" y="96" width="186" height="232" rx="10" fill="#fff7ed" stroke="#fb923c" stroke-width="1.5"/>
+  <text x="303" y="121" text-anchor="middle" class="font box-title" fill="#c2410c">Cloudflare Free</text>
+  <text x="303" y="138" text-anchor="middle" class="font box-sub">Edge TLS · DDoS · Real IP</text>
+
+  <!-- Option A: Static IP -->
+  <rect x="224" y="154" width="158" height="72" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="1.4"/>
+  <text x="303" y="175" text-anchor="middle" class="font badge" fill="#9a3412">Option A · Production</text>
+  <text x="303" y="194" text-anchor="middle" class="font item">Static Public IP</text>
+  <text x="303" y="211" text-anchor="middle" class="font sub-item">Full (Strict) · Router ACL</text>
+
+  <!-- Option B: Tunnel -->
+  <rect x="224" y="240" width="158" height="72" rx="8" fill="#ffffff" stroke="#fdba74" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="303" y="261" text-anchor="middle" class="font badge" fill="#c2410c">Option B · Alternative</text>
+  <text x="303" y="280" text-anchor="middle" class="font item">Cloudflare Tunnel</text>
+  <text x="303" y="297" text-anchor="middle" class="font sub-item">No open ports (untested)</text>
+
+  <!-- Arrows: Cloudflare -> BunkerWeb -->
+  <line x1="396" y1="190" x2="512" y2="190" stroke="#ea580c" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+  <text x="446" y="181" text-anchor="middle" class="font edge-label">443 (CF IPs only)</text>
+  <text x="446" y="205" text-anchor="middle" class="font edge-sub">Origin CA TLS</text>
+
+  <line x1="396" y1="276" x2="512" y2="276" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow)"/>
+  <text x="446" y="267" text-anchor="middle" class="font edge-sub">cloudflared</text>
+  <text x="446" y="291" text-anchor="middle" class="font edge-sub">outbound tunnel</text>
+
+  <!-- Column 3: Docker Host -->
+  <rect x="496" y="76" width="640" height="278" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="514" y="96" class="font zone-label" fill="#475569">Docker Host</text>
+
+  <!-- BunkerWeb All-in-One -->
+  <rect x="514" y="108" width="268" height="232" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="648" y="132" text-anchor="middle" class="font box-title" fill="#1d4ed8">BunkerWeb All-in-One</text>
+  <text x="648" y="149" text-anchor="middle" class="font box-sub">WAF + Reverse Proxy · :8443</text>
+  <line x1="530" y1="160" x2="766" y2="160" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="530" y="180" class="font item">• Origin Lock (444 non-Cloudflare)</text>
+  <text x="530" y="200" class="font item">• ModSecurity + OWASP CRS 4</text>
+  <text x="542" y="216" class="font sub-item">exclusions: /icons/ &amp; uploads</text>
+  <text x="530" y="236" class="font item">• Bundled CrowdSec (stream mode)</text>
+  <text x="542" y="252" class="font sub-item">AppSec vpatch + CAPI blocklist</text>
+  <text x="530" y="272" class="font item">• Redacted logs (FH, no query)</text>
+  <text x="530" y="292" class="font item">• Bad Behavior (403/404/405/444)</text>
+  <rect x="540" y="305" width="216" height="22" rx="6" fill="#dbeafe"/>
+  <text x="648" y="320" text-anchor="middle" class="font badge" fill="#1e40af">UI bound to 127.0.0.1:7000</text>
+
+  <!-- Arrow: BunkerWeb -> Bitwarden Lite -->
+  <line x1="782" y1="220" x2="866" y2="220" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+  <text x="824" y="201" text-anchor="middle" class="font edge-label">TLS + SNI</text>
+  <text x="824" y="213" text-anchor="middle" class="font edge-sub">CA verified</text>
+  <text x="824" y="236" text-anchor="middle" class="font edge-sub">172.29.0.0/24</text>
+  <text x="824" y="249" text-anchor="middle" class="font edge-sub">(internal)</text>
+
+  <!-- Bitwarden Lite -->
+  <rect x="868" y="108" width="250" height="232" rx="10" fill="#f0fdf4" stroke="#22c55e" stroke-width="1.6"/>
+  <text x="993" y="132" text-anchor="middle" class="font box-title" fill="#15803d">Bitwarden Lite</text>
+  <text x="993" y="149" text-anchor="middle" class="font box-sub">ghcr.io/bitwarden/lite · :8443</text>
+  <line x1="884" y1="160" x2="1102" y2="160" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="884" y="182" class="font item">• SQLite vault (vault.db)</text>
+  <text x="884" y="203" class="font item">• Real IP via knownNetworks</text>
+  <text x="884" y="224" class="font item">• Events on · registration off</text>
+  <text x="884" y="245" class="font item">• baseServiceUri (attachments)</text>
+  <text x="884" y="266" class="font item">• Gmail SMTP (:587 STARTTLS)</text>
+  <text x="884" y="287" class="font item">• Push relay enabled</text>
+  <rect x="886" y="305" width="214" height="22" rx="6" fill="#dcfce7"/>
+  <text x="993" y="320" text-anchor="middle" class="font badge" fill="#166534">Optional DoH sidecar for icons</text>
+
+  <!-- Connector: Bitwarden Lite -> Backup Pipeline -->
+  <line x1="993" y1="340" x2="993" y2="382" stroke="#7e22ce" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-purple)"/>
+  <text x="982" y="366" text-anchor="end" class="font edge-label">vault.db (RO) + bw CLI</text>
+
+  <!-- Bottom Band: Manual Verified Backup -->
+  <rect x="24" y="384" width="1112" height="192" rx="12" fill="#faf5ff" stroke="#a855f7" stroke-width="1.5"/>
+  <text x="44" y="407" class="font zone-label" fill="#6b21a8">Manual Verified Backup Pipeline · Zero Plaintext on Disk</text>
+
+  <!-- Stage 1 -->
+  <rect x="44" y="422" width="324" height="136" rx="9" fill="#ffffff" stroke="#d8b4fe" stroke-width="1.4"/>
+  <text x="60" y="446" class="font box-title" fill="#581c87">1. Export in RAM (bw-backup.sh)</text>
+  <line x1="60" y1="456" x2="352" y2="456" stroke="#f3e8ff" stroke-width="1"/>
+  <text x="60" y="476" class="font item">• Manual run (no password on disk)</text>
+  <text x="60" y="496" class="font item">• PTY export → bw-export.json</text>
+  <text x="60" y="516" class="font item">• In-RAM tar+gpg → bw-extras.tar.gpg</text>
+  <text x="60" y="536" class="font item">• Temp state in /dev/shm (wiped)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="368" y1="490" x2="408" y2="490" stroke="#7e22ce" stroke-width="1.8" marker-end="url(#arrow-purple)"/>
+
+  <!-- Stage 2 -->
+  <rect x="410" y="422" width="340" height="136" rx="9" fill="#ffffff" stroke="#d8b4fe" stroke-width="1.4"/>
+  <text x="426" y="446" class="font box-title" fill="#581c87">2. Verify Before Rename (helper.py)</text>
+  <line x1="426" y1="456" x2="734" y2="456" stroke="#f3e8ff" stroke-width="1"/>
+  <text x="426" y="476" class="font item">• Decrypts both files in memory</text>
+  <text x="426" y="496" class="font item">• Cross-checks counts &amp; IDs vs vault.db</text>
+  <text x="426" y="516" class="font item">• 10 live bw get spot-checks + SHA-256</text>
+  <text x="426" y="536" class="font item">• Atomic rename from *.partial on pass</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="750" y1="490" x2="790" y2="490" stroke="#7e22ce" stroke-width="1.8" marker-end="url(#arrow-purple)"/>
+
+  <!-- Stage 3 -->
+  <rect x="792" y="422" width="324" height="136" rx="9" fill="#ffffff" stroke="#d8b4fe" stroke-width="1.4"/>
+  <text x="808" y="446" class="font box-title" fill="#581c87">3. Local + GCS Free Tier ($0/mo)</text>
+  <line x1="808" y1="456" x2="1100" y2="456" stroke="#f3e8ff" stroke-width="1"/>
+  <text x="808" y="476" class="font item">• Keeps newest 20 backup pairs locally</text>
+  <text x="808" y="496" class="font item">• Optional GCS mirror (us-central1)</text>
+  <text x="808" y="516" class="font item">• Keyless SA impersonation (objectUser)</text>
+  <text x="808" y="536" class="font item">• 30-day soft delete + MD5 check</text>
+</svg>
